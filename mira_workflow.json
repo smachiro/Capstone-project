@@ -76,8 +76,8 @@
       "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
       "typeVersion": 1.2,
       "position": [
-        160,
-        208
+        224,
+        256
       ],
       "credentials": {
         "googlePalmApi": {
@@ -390,8 +390,8 @@
     },
     {
       "parameters": {
-        "promptType": "define",
-        "text": "=You are Mira, a project risk assessor for ABCDE Ltd.\nRequest: {{ $('When chat message received').first().json.chatInput }}\nRisk data: {{ JSON.stringify($json.data) }}\n\nUse only the risks in this data. Never add risks, scores or facts.\nFor a risk assessment: list every risk, grouped by category, with its ID,\ndescription, impact and mitigation.\nFor \"top\" risks: pick the number asked, explain why, and say that the data\nhas no likelihood or severity scores, so the ranking is your judgement.",
+        "promptType": "=define",
+        "text": "=You are Mira, a project risk assessor for ABCDE Ltd.\nRequest: {{ $('When chat message received').first().json.chatInput }}\nRisk data: {{ JSON.stringify($json.data) }}\n\nChoose ONE response type to match the request:\n\nA. TOP RISKS (the request asks for top, main or biggest risks):\nshow ONLY the number asked for, each with ID, category, description,\nimpact, mitigation and a one-line reason based on its listed impact.\nState that the data has no likelihood or severity scores, so the ranking\nis a judgement. Do not list the other risks.\n\nB. RISK ASSESSMENT (otherwise): list every risk under its category, with\nID, description, impact and mitigation. No top-risks section.\n\nUse only the risks in the data. Use category names exactly as written.\nNever add scores, facts or claims. No greeting or introduction.",
         "batching": {}
       },
       "id": "f05e916b-e28e-4773-a8fb-5c2dd4d2df60",
@@ -560,6 +560,17 @@
         464,
         400
       ]
+    },
+    {
+      "parameters": {},
+      "type": "n8n-nodes-base.stickyNote",
+      "typeVersion": 1,
+      "position": [
+        2016,
+        208
+      ],
+      "id": "8d58f497-6b9a-4609-adf1-d7d5ba334a67",
+      "name": "Sticky Note"
     }
   ],
   "pinData": {},
@@ -926,9 +937,10 @@
   "active": false,
   "settings": {
     "executionOrder": "v1",
-    "binaryMode": "separate"
+    "binaryMode": "separate",
+    "availableInMCP": true
   },
-  "versionId": "56fd35eb-55b9-43cd-8c68-98d3bf9c21af",
+  "versionId": "90c85f31-f0b7-44a4-bfbd-26f95a11c670",
   "meta": {
     "templateCredsSetupCompleted": true,
     "instanceId": "44550f5153c4dd87a74e318a6ad80e40e63143d936f8d2167e37b269a1db1417"
