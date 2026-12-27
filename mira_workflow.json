@@ -1,0 +1,939 @@
+{
+  "name": "My workflow",
+  "nodes": [
+    {
+      "parameters": {
+        "options": {}
+      },
+      "id": "5814fcf4-6759-48e3-84bb-9b23c9623b06",
+      "name": "When chat message received",
+      "type": "@n8n/n8n-nodes-langchain.chatTrigger",
+      "typeVersion": 1.5,
+      "position": [
+        0,
+        0
+      ],
+      "webhookId": "00dee11f-fa21-470f-a58f-b9c697300331"
+    },
+    {
+      "parameters": {
+        "jsCode": "return [{ json: { ...$json, startedAt: Date.now() } }];"
+      },
+      "id": "a126c72e-fc2b-491f-a023-b06ba320c78b",
+      "name": "Start Timer",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        -16,
+        224
+      ]
+    },
+    {
+      "parameters": {
+        "inputText": "={{ $json.chatInput }}",
+        "categories": {
+          "categories": [
+            {
+              "category": "status",
+              "description": "Status reports, task counts, progress, blocked or overdue tasks, sprint updates and stakeholder emails. Requests that mention no project name refer to the ABCDE project."
+            },
+            {
+              "category": "planner",
+              "description": "Project plan for the ABCDE project"
+            },
+            {
+              "category": "risk",
+              "description": "Risks of the ABCDE project"
+            },
+            {
+              "category": "milestone",
+              "description": "Upcoming milestones or timeline"
+            },
+            {
+              "category": "needs_info",
+              "description": "Requests for a plan or risk assessment with little or no detail, such as \"build a chatbot\" or \"new project starting soon\", or remarks such as \"Things are going fine\" given instead of task data."
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "05e67335-4a5b-4405-b9cb-5dcd1dfddfc7",
+      "name": "Orchestrator",
+      "type": "@n8n/n8n-nodes-langchain.textClassifier",
+      "typeVersion": 1.1,
+      "position": [
+        224,
+        0
+      ]
+    },
+    {
+      "parameters": {
+        "modelName": "models/gemini-3.5-flash-lite",
+        "options": {}
+      },
+      "id": "c945f52e-9ebb-4205-9b22-10237b5eecca",
+      "name": "Google Gemini Chat Model",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        160,
+        208
+      ],
+      "credentials": {
+        "googlePalmApi": {
+          "id": "iqGOuiuQFVOQ6z1Z",
+          "name": "Google Gemini(PaLM) Api account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "https://raw.githubusercontent.com/smachiro/Capstone-project/refs/heads/main/sample_task_board.csv",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "file"
+            }
+          }
+        }
+      },
+      "id": "ab8fec3e-1cfe-4ca3-9073-ff5e1bb39207",
+      "name": "Status Reporter Agent",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        576,
+        -336
+      ]
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "id": "7d6ef728-4c7b-45df-81d0-43fb0eacdd81",
+      "name": "Extract from File",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1.2,
+      "position": [
+        800,
+        -336
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const q = $('When chat message received').first().json.chatInput;\nconst rows = $input.all().map(i => i.json);\nconst AS_OF = '2026-04-24'; // fixed report date\n\nconst toDate = s => {               // CSV dates are DD-MM-YYYY\n  const [d, m, y] = s.split('-');\n  return new Date(`${y}-${m}-${d}`);\n};\n\nconst flag = r => {\n  if (r.status === 'Done') return '';\n  const days = (toDate(r.due_date) - new Date(AS_OF)) / 86400000;\n  return days < 0 ? 'OVERDUE' : days <= 7 ? 'DUE SOON' : '';\n};\n\nconst slim = r => ({\n  id: r.task_id, name: r.task_name, status: r.status, sprint: r.sprint,\n  assignee: r.assignee, due: r.due_date, flag: flag(r),\n  note: r.status === 'Blocked' ? r.description : undefined\n});\n\nconst sprint = q.match(/sprint\\s*(\\d+)/i);\nconst scopeName = sprint ? `Sprint ${sprint[1]}` : 'Whole project';\nconst scope = sprint ? rows.filter(r => r.sprint === scopeName) : rows;\n\nconst counts = { Done: 0, 'In Progress': 0, Blocked: 0, 'To Do': 0 };\nscope.forEach(r => counts[r.status]++);\n\n// Sprint reports also show blockers elsewhere, but stakeholder emails do not\nconst isEmail = /email|stakeholder/i.test(q);\nconst otherBlockers = sprint && !isEmail\n  ? rows.filter(r => r.status === 'Blocked' && r.sprint !== scopeName).map(slim)\n  : [];\n\nconst data = { asOf: AS_OF, scope: scopeName, total: scope.length,\n               counts, tasks: scope.map(slim), otherBlockers };\n\nreturn [{ json: { question: q, data: JSON.stringify(data) } }];"
+      },
+      "id": "904a772a-2888-4085-8482-659cf67756c1",
+      "name": "Code in JavaScript",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1024,
+        -336
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=You are Mira, a project status assistant.\nRequest: {{ $json.question }}\nData: {{ $json.data }}\n\nUse only this data and the counts as given. Never invent anything.\nState the \"asOf\" date.\nProduce ONE response type, matching the request:\n\n1. STATUS REPORT: health (Red/Amber/Green with reason); counts; every task\nlisted under its status with ID, name, assignee and due date (\"None\" if empty);\noverdue and due soon; \"Blockers outside this sprint\" if otherBlockers is not empty.\n\n2. STAKEHOLDER EMAIL (only if the request asks for an email or update to\nstakeholders): a short professional email about the requested sprint,\nnaming its tasks.\n\n3. QUESTION (counts, blocked or at-risk tasks): answer only the question.\n\nDo not add any other response type, greeting or introduction.",
+        "batching": {}
+      },
+      "id": "15fbfd64-cef7-4556-bfd9-050ebcfdceff",
+      "name": "Status Reporter",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [
+        1248,
+        -336
+      ]
+    },
+    {
+      "parameters": {
+        "modelName": "models/gemini-3.1-flash-lite",
+        "options": {}
+      },
+      "id": "476e2d2f-a347-4fd3-bf00-53d59c2b88ca",
+      "name": "Google Gemini Chat Model1",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        1488,
+        -208
+      ],
+      "credentials": {
+        "googlePalmApi": {
+          "id": "iqGOuiuQFVOQ6z1Z",
+          "name": "Google Gemini(PaLM) Api account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "jsCode": "const MODEL = 'Gemini 3.5 Flash Lite';   // change to your Gemini model name\n\nconst question = $('When chat message received').first().json.chatInput;\nconst startedAt = $('Start Timer').first().json.startedAt;\nconst agent = $prevNode.name;\nconst reply = $input.first().json.text;\n\nconst hex = n => Array.from({ length: n },\n  () => Math.floor(Math.random() * 16).toString(16)).join('');\nconst text = (key, value) => ({ key, value: { stringValue: value } });\n\nconst attributes = [\n  text('langfuse.trace.name', agent),\n  text('langfuse.observation.type', agent === 'Needs Info' ? 'span' : 'generation'),\n  text('langfuse.observation.input', question),\n  text('langfuse.observation.output', reply)\n];\nif (agent !== 'Needs Info') {\n  attributes.push(text('langfuse.observation.model.name', MODEL));\n}\n\nconst payload = { resourceSpans: [{ scopeSpans: [{\n  scope: { name: 'mira' },\n  spans: [{\n    traceId: hex(32),\n    spanId: hex(16),\n    name: agent,\n    kind: 1,\n    startTimeUnixNano: `${startedAt}000000`,\n    endTimeUnixNano: `${Date.now()}000000`,\n    attributes\n  }]\n}] }] };\n\nreturn [{ json: { reply, payload } }];"
+      },
+      "id": "49d8cb82-2db8-4055-a925-8fffcdc427eb",
+      "name": "Build Trace",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1936,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "method": "POST",
+        "url": "https://cloud.langfuse.com/api/public/otel/v1/traces",
+        "authentication": "genericCredentialType",
+        "genericAuthType": "httpBasicAuth",
+        "sendHeaders": true,
+        "headerParameters": {
+          "parameters": [
+            {
+              "name": "x-langfuse-ingestion-version",
+              "value": "4"
+            }
+          ]
+        },
+        "sendBody": true,
+        "specifyBody": "json",
+        "jsonBody": "={{ JSON.stringify($json.payload) }}",
+        "options": {}
+      },
+      "id": "5ec3072c-c037-4308-93b7-d5d440f2afce",
+      "name": "HTTP Request",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        2160,
+        80
+      ],
+      "credentials": {
+        "httpBasicAuth": {
+          "id": "zhmI4QeRGBf6FruP",
+          "name": "Unnamed credential"
+        }
+      },
+      "onError": "continueRegularOutput"
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "75a13d57-d9d8-4e29-b5de-993507acf964",
+              "name": "text",
+              "value": "={{ $('Build Trace').first().json.reply }}",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "3ac4b28a-7953-4f2d-a145-a9f523165368",
+      "name": "Reply",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        2384,
+        80
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://raw.githubusercontent.com/smachiro/Capstone-project/refs/heads/main/project_description.txt",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "text"
+            }
+          }
+        }
+      },
+      "id": "e4af3d7c-9036-4cdf-944d-559d4eb56365",
+      "name": "Get Description",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        576,
+        -144
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://raw.githubusercontent.com/smachiro/Capstone-project/refs/heads/main/project_timeline.csv",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "file"
+            }
+          }
+        }
+      },
+      "id": "808bbd7d-984b-4d56-9dc7-e671568b93c6",
+      "name": "Get Timeline",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        800,
+        -144
+      ]
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "id": "6613c75f-6575-480d-b218-8e71a965257f",
+      "name": "Extract from File2",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1.2,
+      "position": [
+        1024,
+        -144
+      ]
+    },
+    {
+      "parameters": {
+        "aggregate": "aggregateAllItemData",
+        "options": {}
+      },
+      "id": "548354aa-f53b-4771-aaa2-b88939ef771d",
+      "name": "Aggregate1",
+      "type": "n8n-nodes-base.aggregate",
+      "typeVersion": 1,
+      "position": [
+        1248,
+        -144
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=You are Mira, a project planner.\nRequest: {{ $('When chat message received').first().json.chatInput }}\nProject description: {{ $('Get Description').first().json.data }}\nTimeline: {{ JSON.stringify($json.data) }}\n\nWrite a project plan with: overview, goals, scope, then each phase with\nweeks, activities, milestones and deliverables.\nUse only the description and timeline. Never add goals, targets, budgets\nor dates that are not there. Put missing information under \"To be confirmed\"",
+        "batching": {}
+      },
+      "id": "b6e972ad-0e68-48c6-b0a1-19bedbdf1ec7",
+      "name": "Planner",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [
+        1456,
+        -112
+      ]
+    },
+    {
+      "parameters": {
+        "modelName": "models/gemini-3.1-flash-lite",
+        "options": {}
+      },
+      "id": "b2b4cf76-3a6d-4a32-8b19-4f248a08a4d5",
+      "name": "Google Gemini Chat Model3",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        1568,
+        0
+      ],
+      "credentials": {
+        "googlePalmApi": {
+          "id": "iqGOuiuQFVOQ6z1Z",
+          "name": "Google Gemini(PaLM) Api account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "https://raw.githubusercontent.com/smachiro/Capstone-project/refs/heads/main/project_risks.csv",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "file"
+            }
+          }
+        }
+      },
+      "id": "11317624-3f00-42f3-9f48-2b92ac87f348",
+      "name": "Risk Assessor Agent",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        576,
+        48
+      ]
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "id": "e05c7d8f-4d06-4c6f-b35b-e58b93760e1e",
+      "name": "Extract from File1",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1.2,
+      "position": [
+        752,
+        48
+      ]
+    },
+    {
+      "parameters": {
+        "aggregate": "aggregateAllItemData",
+        "options": {}
+      },
+      "id": "6c91bc76-e40c-43c4-b5f1-6db7d2ed53fb",
+      "name": "Aggregate",
+      "type": "n8n-nodes-base.aggregate",
+      "typeVersion": 1,
+      "position": [
+        928,
+        48
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "define",
+        "text": "=You are Mira, a project risk assessor for ABCDE Ltd.\nRequest: {{ $('When chat message received').first().json.chatInput }}\nRisk data: {{ JSON.stringify($json.data) }}\n\nUse only the risks in this data. Never add risks, scores or facts.\nFor a risk assessment: list every risk, grouped by category, with its ID,\ndescription, impact and mitigation.\nFor \"top\" risks: pick the number asked, explain why, and say that the data\nhas no likelihood or severity scores, so the ranking is your judgement.",
+        "batching": {}
+      },
+      "id": "f05e916b-e28e-4773-a8fb-5c2dd4d2df60",
+      "name": "Risk Assessor",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [
+        1120,
+        48
+      ]
+    },
+    {
+      "parameters": {
+        "modelName": "models/gemini-3.1-flash-lite",
+        "options": {}
+      },
+      "id": "df803dd0-ec69-4360-833e-94297e87c583",
+      "name": "Google Gemini Chat Model2",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        1120,
+        224
+      ],
+      "credentials": {
+        "googlePalmApi": {
+          "id": "iqGOuiuQFVOQ6z1Z",
+          "name": "Google Gemini(PaLM) Api account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "url": "https://raw.githubusercontent.com/smachiro/Capstone-project/refs/heads/main/project_timeline.csv",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "file"
+            }
+          }
+        }
+      },
+      "id": "32096fc0-7111-4fd0-97af-66067707e9d9",
+      "name": "Milestone Alert Agent",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        576,
+        240
+      ]
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "id": "06190475-ffe5-4a15-9a0c-c2cf702b9e27",
+      "name": "Timeline Rows",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1.2,
+      "position": [
+        800,
+        240
+      ]
+    },
+    {
+      "parameters": {
+        "url": "https://raw.githubusercontent.com/smachiro/Capstone-project/refs/heads/main/sample_task_board.csv",
+        "options": {
+          "response": {
+            "response": {
+              "responseFormat": "file"
+            }
+          }
+        }
+      },
+      "id": "ead19203-9918-4095-a334-6cf97d8fe527",
+      "name": "HTTP Request2",
+      "type": "n8n-nodes-base.httpRequest",
+      "typeVersion": 4.5,
+      "position": [
+        1040,
+        384
+      ],
+      "executeOnce": true
+    },
+    {
+      "parameters": {
+        "options": {}
+      },
+      "id": "081f75cf-a606-4a6c-8753-6214cd21c73d",
+      "name": "Extract from File3",
+      "type": "n8n-nodes-base.extractFromFile",
+      "typeVersion": 1.2,
+      "position": [
+        1232,
+        384
+      ]
+    },
+    {
+      "parameters": {
+        "jsCode": "const AS_OF = new Date('2026-04-24');   // fixed report date\nconst START = new Date('2026-03-30');   // assumed Monday of project week 1\nconst DAY = 86400000;\n \nconst phases = $('Timeline Rows').all().map(i => i.json);\nconst tasks = $input.all().map(i => i.json);\n \nconst toDate = s => {                   // CSV dates are DD-MM-YYYY\n  const [d, m, y] = s.split('-');\n  return new Date(`${y}-${m}-${d}`);\n};\nconst weekOf = date => Math.floor((date - START) / (7 * DAY)) + 1;\nconst currentWeek = weekOf(AS_OF);\n \nconst open = tasks.filter(t => t.status !== 'Done').map(t => {\n  const days = (toDate(t.due_date) - AS_OF) / DAY;\n  const flag = t.status === 'Blocked' ? 'BLOCKED'\n    : days < 0 ? 'OVERDUE' : days <= 7 ? 'DUE SOON' : '';\n  return { id: t.task_id, name: t.task_name, status: t.status,\n           due: t.due_date, flag, week: weekOf(toDate(t.due_date)) };\n});\n \n// Milestones ending this week or in the following two weeks\nconst upcoming = phases\n  .filter(p => Number(p.end_week) >= currentWeek && Number(p.end_week) <= currentWeek + 2)\n  .map(p => {\n    const linked = open.filter(t =>\n      t.week >= Number(p.start_week) && t.week <= Number(p.end_week));\n    const health = linked.some(t => ['BLOCKED', 'OVERDUE'].includes(t.flag)) ? 'AT RISK'\n      : linked.some(t => t.flag === 'DUE SOON') ? 'WATCH' : 'ON TRACK';\n    const end = new Date(START.getTime() + (Number(p.end_week) * 7 - 1) * DAY);\n    return { phase: p.phase_name, milestones: p.milestones_deliverables,\n             endWeek: p.end_week, endDate: end.toISOString().slice(0, 10),\n             health, openTasks: linked };\n  });\n \nconst lastShownWeek = currentWeek + 2;\nconst laterBlockers = open.filter(t => t.flag === 'BLOCKED' && t.week > lastShownWeek);\n \nreturn [{ json: { data: JSON.stringify({\n  asOf: '2026-04-24', currentWeek, assumedStart: '2026-03-30',\n  upcoming, laterBlockers }) } }];"
+      },
+      "id": "82112153-e710-4a53-bc83-64a73b5a8f71",
+      "name": "Code in JavaScript1",
+      "type": "n8n-nodes-base.code",
+      "typeVersion": 2,
+      "position": [
+        1456,
+        384
+      ]
+    },
+    {
+      "parameters": {
+        "promptType": "=define",
+        "text": "=You are Mira, a milestone tracker.\nRequest: {{ $('When chat message received').first().json.chatInput }}\nData: {{ $json.data }}\n\nList each upcoming milestone with phase, end date and health.\nFor AT RISK or WATCH, give the reason using task IDs and names, and one\nsuggested action. Mention laterBlockers separately.\nState the asOf date and the assumed project start date.\nUse only this data. No greeting.",
+        "batching": {}
+      },
+      "id": "65f3a817-d57f-4f45-9451-6cacb647d5c5",
+      "name": "Milestone Tracker",
+      "type": "@n8n/n8n-nodes-langchain.chainLlm",
+      "typeVersion": 1.9,
+      "position": [
+        1680,
+        384
+      ]
+    },
+    {
+      "parameters": {
+        "modelName": "models/gemini-3.1-flash-lite",
+        "options": {}
+      },
+      "id": "71e8e00f-bc35-4860-82bb-dd23648411da",
+      "name": "Google Gemini Chat Model4",
+      "type": "@n8n/n8n-nodes-langchain.lmChatGoogleGemini",
+      "typeVersion": 1.2,
+      "position": [
+        2080,
+        528
+      ],
+      "credentials": {
+        "googlePalmApi": {
+          "id": "iqGOuiuQFVOQ6z1Z",
+          "name": "Google Gemini(PaLM) Api account"
+        }
+      }
+    },
+    {
+      "parameters": {
+        "assignments": {
+          "assignments": [
+            {
+              "id": "44ba19b4-c5b9-41d1-8ea9-d1a4cf28597e",
+              "name": "text",
+              "value": "No task data is available. I don't have enough data to do this. Please share the scope, goals, deliverables, timeline, team size and, for a status report, the task board.",
+              "type": "string"
+            }
+          ]
+        },
+        "options": {}
+      },
+      "id": "1a97b1db-0951-4e81-9f9d-1f6a78feee35",
+      "name": "Needs Info",
+      "type": "n8n-nodes-base.set",
+      "typeVersion": 3.5,
+      "position": [
+        464,
+        400
+      ]
+    }
+  ],
+  "pinData": {},
+  "connections": {
+    "When chat message received": {
+      "main": [
+        [
+          {
+            "node": "Start Timer",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Start Timer": {
+      "main": [
+        [
+          {
+            "node": "Orchestrator",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Orchestrator": {
+      "main": [
+        [
+          {
+            "node": "Status Reporter Agent",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Get Description",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Risk Assessor Agent",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Milestone Alert Agent",
+            "type": "main",
+            "index": 0
+          }
+        ],
+        [
+          {
+            "node": "Needs Info",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Gemini Chat Model": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Orchestrator",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Status Reporter Agent": {
+      "main": [
+        [
+          {
+            "node": "Extract from File",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract from File": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript": {
+      "main": [
+        [
+          {
+            "node": "Status Reporter",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Status Reporter": {
+      "main": [
+        [
+          {
+            "node": "Build Trace",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Gemini Chat Model1": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Status Reporter",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Build Trace": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request": {
+      "main": [
+        [
+          {
+            "node": "Reply",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Description": {
+      "main": [
+        [
+          {
+            "node": "Get Timeline",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Get Timeline": {
+      "main": [
+        [
+          {
+            "node": "Extract from File2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract from File2": {
+      "main": [
+        [
+          {
+            "node": "Aggregate1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aggregate1": {
+      "main": [
+        [
+          {
+            "node": "Planner",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Planner": {
+      "main": [
+        [
+          {
+            "node": "Build Trace",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Gemini Chat Model3": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Planner",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Risk Assessor Agent": {
+      "main": [
+        [
+          {
+            "node": "Extract from File1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract from File1": {
+      "main": [
+        [
+          {
+            "node": "Aggregate",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Aggregate": {
+      "main": [
+        [
+          {
+            "node": "Risk Assessor",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Risk Assessor": {
+      "main": [
+        [
+          {
+            "node": "Build Trace",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Gemini Chat Model2": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Risk Assessor",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Milestone Alert Agent": {
+      "main": [
+        [
+          {
+            "node": "Timeline Rows",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Timeline Rows": {
+      "main": [
+        [
+          {
+            "node": "HTTP Request2",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "HTTP Request2": {
+      "main": [
+        [
+          {
+            "node": "Extract from File3",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Extract from File3": {
+      "main": [
+        [
+          {
+            "node": "Code in JavaScript1",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Code in JavaScript1": {
+      "main": [
+        [
+          {
+            "node": "Milestone Tracker",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Milestone Tracker": {
+      "main": [
+        [
+          {
+            "node": "Build Trace",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Google Gemini Chat Model4": {
+      "ai_languageModel": [
+        [
+          {
+            "node": "Milestone Tracker",
+            "type": "ai_languageModel",
+            "index": 0
+          }
+        ]
+      ]
+    },
+    "Needs Info": {
+      "main": [
+        [
+          {
+            "node": "Build Trace",
+            "type": "main",
+            "index": 0
+          }
+        ]
+      ]
+    }
+  },
+  "active": false,
+  "settings": {
+    "executionOrder": "v1",
+    "binaryMode": "separate"
+  },
+  "versionId": "56fd35eb-55b9-43cd-8c68-98d3bf9c21af",
+  "meta": {
+    "templateCredsSetupCompleted": true,
+    "instanceId": "44550f5153c4dd87a74e318a6ad80e40e63143d936f8d2167e37b269a1db1417"
+  },
+  "nodeGroups": [],
+  "id": "Peo4O4x7Uv4hb5aV",
+  "tags": []
+}
